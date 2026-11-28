@@ -1,15 +1,18 @@
 /* Dungeon Crawlers - EAS 240
  * Text-based RPG based on the November 10 project memo.
- * Ten randomized floors, 4x4 through 13x13. Standard C libraries only.
+ * Five randomized floors, 10x10 through 22x22. Standard C libraries only.
  */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
-#define ROWS 13
-#define COLS 13
-#define FLOORS 10
+#define ROWS 22
+#define COLS 22
+#define FLOORS 5
+#define START_SIZE 10
+#define FLOOR_GROWTH 3
+#define STAT_POINTS 3
 #define PARTY_CAPACITY 4
 #define CAPACITY 10
 
@@ -237,18 +240,42 @@ void recruitNPC(Player *p, int index) {
     }
 }
 
-/* Upgrade one stat and restore resources at the stairway. */
+/* Each stat point has an independent gameplay effect. */
+int floorSize(int floor) {
+    return START_SIZE + (floor - 1) * FLOOR_GROWTH;
+}
+
+int dodgeChance(const Player *p) {
+    int chance = p->dexterity * 2;
+    return chance > 60 ? 60 : chance;
+}
+
+int specialDamage(const Player *p) {
+    int highest = p->strength;
+    if (p->dexterity > highest) highest = p->dexterity;
+    if (p->intelligence > highest) highest = p->intelligence;
+    return 2 * highest + p->intelligence;
+}
+
+/* Spend three points separately, then restore resources at the stairway. */
 void levelUp(Player *p) {
-    printf("\nFloor %d cleared! Choose one permanent upgrade.\n", p->floor);
-    puts("A. Maximum Health (+20)\nB. Maximum Mana (+20)\n"
-         "C. Strength (+3)\nD. Dexterity (+3)\nE. Wisdom (+3)\nF. Intelligence (+3)");
-    switch (readChoice(1, 6)) {
-        case 1: p->maxHealth += 20; break;
-        case 2: p->maxMana += 20; break;
-        case 3: p->strength += 3; break;
-        case 4: p->dexterity += 3; break;
-        case 5: p->wisdom += 3; break;
-        case 6: p->intelligence += 3; break;
+    printf("\nFloor %d cleared! You earned %d stat points.\n", p->floor, STAT_POINTS);
+    for (int points = STAT_POINTS; points > 0; points--) {
+        printf("\nPoints remaining: %d\n", points);
+        printf("A. Maximum Health (%d -> %d)\n", p->maxHealth, p->maxHealth + 5);
+        printf("B. Maximum Mana (%d -> %d)\n", p->maxMana, p->maxMana + 5);
+        printf("C. Strength (%d -> %d): normal attack damage\n", p->strength, p->strength + 1);
+        printf("D. Dexterity (%d -> %d): dodge chance\n", p->dexterity, p->dexterity + 1);
+        printf("E. Wisdom (%d -> %d): potion recovery and trap detection\n", p->wisdom, p->wisdom + 1);
+        printf("F. Intelligence (%d -> %d): special attack damage\n", p->intelligence, p->intelligence + 1);
+        switch (readChoice(1, 6)) {
+            case 1: p->maxHealth += 5; break;
+            case 2: p->maxMana += 5; break;
+            case 3: p->strength++; break;
+            case 4: p->dexterity++; break;
+            case 5: p->wisdom++; break;
+            case 6: p->intelligence++; break;
+        }
     }
     p->health = p->maxHealth;
     p->mana = p->maxMana;
@@ -263,6 +290,10 @@ void displayStats(const Player *p) {
            p->health, p->maxHealth, p->mana, p->maxMana);
     printf("Strength: %d\nDexterity: %d\nWisdom: %d\nIntelligence: %d\n",
            p->strength, p->dexterity, p->wisdom, p->intelligence);
+    printf("Normal attack: %d-%d | Special attack: %d | Dodge: %d%%\n",
+           p->strength + 1, p->strength + 6, specialDamage(p), dodgeChance(p));
+    printf("Potion recovery: %d | Trap detection: %s\n", 30 + p->wisdom,
+           p->wisdom >= 8 ? "Guaranteed" : "Not guaranteed");
     printf("Gold: %d\nShield: %s\nIron Guard: %d\nShadow Court: %d\n",
            p->gold, p->hasShield ? "Yes" : "No", p->factionOne, p->factionTwo);
     printf("Party: %d/%d | Support: +%d\n", p->partyCount, PARTY_CAPACITY, partySupport(p));
@@ -271,7 +302,7 @@ void displayStats(const Player *p) {
 
 /* Print the outcome and final score. */
 void endGame(const Player *p, int gameState) {
-    if (gameState == WON) puts("\nYou cleared all ten floors and escaped the dungeon!");
+    if (gameState == WON) puts("\nYou cleared all five floors and escaped the dungeon!");
     else if (gameState == LOST) puts("\nGame Over. You fell in the dungeon.");
     else puts("\nYou left the dungeon.");
     printf("Final score (gold): %d\n", p->gold);
@@ -302,10 +333,10 @@ int useItem(Player *p, int inventory[], int *itemCount) {
         return 0;
     }
     if (choice == HEALTH_POTION) {
-        p->health += 30;
+        p->health += 30 + p->wisdom;
         if (p->health > p->maxHealth) p->health = p->maxHealth;
     } else {
-        p->mana += 30;
+        p->mana += 30 + p->wisdom;
         if (p->mana > p->maxMana) p->mana = p->maxMana;
     }
     for (int i = index; i < *itemCount - 1; i++) {
@@ -379,10 +410,7 @@ int combat(Player *p, Enemy enemy, int inventory[], int *itemCount) {
                 puts("Not enough mana.");
                 tookTurn = 0;
             } else {
-                int highest = p->strength;
-                if (p->dexterity > highest) highest = p->dexterity;
-                if (p->intelligence > highest) highest = p->intelligence;
-                damage = 2 * highest;
+                damage = specialDamage(p);
                 p->mana -= 15;
             }
         } else if (choice == 3) {
@@ -399,6 +427,10 @@ int combat(Player *p, Enemy enemy, int inventory[], int *itemCount) {
             printf("You deal %d damage.\n", damage);
         }
         if (enemy.health > 0 && tookTurn) {
+            if (rollDie(100) <= dodgeChance(p)) {
+                puts("You dodge the enemy attack!");
+                continue;
+            }
             int hit = enemy.damage - (p->hasShield ? 3 : 0);
             p->health -= hit;
             if (p->health < 0) p->health = 0;
@@ -419,10 +451,10 @@ int rollDie(int sides) {
 }
 
 
-/* Active board size grows by one row and column each floor. */
+/* Active board size grows by three rows and columns each floor. */
 void initializeDungeon(int dungeon[ROWS][COLS], int visited[ROWS][COLS],
                        int cleared[ROWS][COLS], Player *player) {
-    int size = player->floor + 3;
+    int size = floorSize(player->floor);
     int rooms[ROWS * COLS];
     int count = size * size - 2;
     int enemies[] = {GOBLIN, SKELETON, WRAITH, SLIME};
@@ -466,7 +498,7 @@ void initializeDungeon(int dungeon[ROWS][COLS], int visited[ROWS][COLS],
 
 /* Draw the fog-of-war map for the active floor. */
 void displayBoard(const Player *p, int visited[ROWS][COLS]) {
-    int size = p->floor + 3;
+    int size = floorSize(p->floor);
     printf("\n=== Floor %d/%d (%dx%d) | HP %d/%d | MP %d/%d ===\n",
            p->floor, FLOORS, size, size, p->health, p->maxHealth, p->mana, p->maxMana);
     printf("    ");
@@ -502,8 +534,8 @@ void displayRoom(const Player *p, int dungeon[ROWS][COLS], int cleared[ROWS][COL
     printf("Available directions:");
     if (p->row > 0) printf(" W");
     if (p->col > 0) printf(" A");
-    if (p->row < p->floor + 2) printf(" S");
-    if (p->col < p->floor + 2) printf(" D");
+    if (p->row < floorSize(p->floor) - 1) printf(" S");
+    if (p->col < floorSize(p->floor) - 1) printf(" D");
     puts("");
 }
 
@@ -512,7 +544,7 @@ int movePlayer(Player *p, int direction, int dungeon[ROWS][COLS], int visited[RO
                int cleared[ROWS][COLS], int inventory[], int *itemCount) {
     int oldRow = p->row, oldCol = p->col;
     int r = oldRow + rowChange[direction], c = oldCol + colChange[direction];
-    int size = p->floor + 3;
+    int size = floorSize(p->floor);
     if (r < 0 || r >= size || c < 0 || c >= size) {
         puts("A wall blocks your way."); return PLAYING;
     }
